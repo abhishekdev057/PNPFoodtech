@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+<title>PNP Slides - All in One</title>
+<style>
+  :root {
+    --slide-width: 1280px;
+    --slide-height: 720px;
+    --page-w: 1123px; /* Approx printable width for A4 landscape at 96 DPI */
+    --page-h: 794px;  /* Approx printable height for A4 landscape at 96 DPI */
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: #f5f5f5; color: #111; }
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 14px;
+    background: #ffffff;
+    border-bottom: 1px solid #e5e7eb;
+  }
+  .toolbar-actions { display: flex; align-items: center; gap: 10px; }
+  .btn {
+    appearance: none;
+    border: none;
+    background: #ea580c;
+    color: #fff;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:disabled { opacity: 0.6; cursor: default; }
+  .status { font-size: 12px; color: #4b5563; }
+  .slides-container { padding: 16px; max-width: calc(var(--slide-width) + 32px); margin: 0 auto; }
+  .slide-wrapper { margin: 16px auto; background: #fff; padding: 0; width: var(--slide-width); }
+  .slide-frame { display: block; border: 1px solid #e5e7eb; width: var(--slide-width); height: var(--slide-height); background: #ffffff; }
+
+  /* Slideshow overlay */
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.92); z-index: 2000; }
+  .overlay.hidden { display: none; }
+  .overlay-stage { position: absolute; inset: 0; overflow: hidden; }
+  .overlay-iframe {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%) scale(var(--overlay-scale, 1));
+    transform-origin: center center;
+    width: var(--content-w, 1280px);
+    height: var(--content-h, 720px);
+    border: 0;
+    background: #fff;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+  }
+  .overlay-controls { position: absolute; bottom: 24px; left: 0; right: 0; display: flex; justify-content: center; gap: 10px; }
+  .overlay-btn { appearance: none; border: none; background: #111827; color: #fff; padding: 10px 14px; border-radius: 8px; font-weight: 600; cursor: pointer; opacity: 0.9; }
+  .overlay-btn:hover { opacity: 1; }
+  .overlay-top { position: absolute; top: 14px; left: 14px; right: 14px; display: flex; justify-content: space-between; align-items: center; color: #e5e7eb; font-weight: 600; }
+  .overlay-close { appearance: none; border: none; background: #b91c1c; color: #fff; padding: 8px 10px; border-radius: 8px; font-weight: 700; cursor: pointer; }
+
+  /* Print container */
+  .print-container { display: none; }
+  .print-slide { width: var(--page-w); height: var(--page-h); position: relative; page-break-after: always; background: #ffffff; overflow: hidden; }
+  .print-iframe { border: 0; width: 1280px; height: 720px; transform-origin: top left; background: #fff; }
+
+  /* Print styles */
+  @media print {
+    @page { size: A4 landscape; margin: 0; }
+    html, body { background: #fff; }
+    .toolbar { display: none !important; }
+    .overlay { display: none !important; }
+    .slides-container { display: none !important; }
+    .print-container { display: block !important; }
+    .print-slide { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  }
+</style>
+</head>
+<body>
+<div class="toolbar">
+  <div class="toolbar-actions">
+    <button id="startShowBtn" class="btn">Start Slideshow</button>
+    <button id="exportBtn" class="btn">Export to PDF</button>
+    <span id="status" class="status">Loading slides…</span>
+  </div>
+  <div class="status">Slides 1–15</div>
+  </div>
+<div id="slides" class="slides-container"></div>
+<div id="printContainer" class="print-container"></div>
+<!-- Slideshow Overlay -->
+<div id="overlay" class="overlay hidden" aria-hidden="true">
+  <div class="overlay-top">
+    <div id="overlayIndicator">Slide 1 / 15</div>
+    <div style="display:flex; gap:10px; align-items:center;">
+      <button id="playPauseBtn" class="overlay-btn">Play</button>
+      <button id="closeOverlayBtn" class="overlay-close">Close</button>
+    </div>
+  </div>
+  <div id="overlayStage" class="overlay-stage"></div>
+  <div class="overlay-controls">
+    <button id="prevBtn" class="overlay-btn">Prev ←</button>
+    <button id="nextBtn" class="overlay-btn">Next →</button>
+  </div>
+</div>
+
+<script>
+  (function() {
+    const totalSlides = 15;
+    const slidesContainer = document.getElementById('slides');
+    const statusEl = document.getElementById('status');
+    const startShowBtn = document.getElementById('startShowBtn');
+    const exportBtn = document.getElementById('exportBtn');
+    const overlay = document.getElementById('overlay');
+    const overlayStage = document.getElementById('overlayStage');
+    const overlayIndicator = document.getElementById('overlayIndicator');
+    const closeOverlayBtn = document.getElementById('closeOverlayBtn');
+    const prevBtn = document.getElementById('prevBtn');
+    const nextBtn = document.getElementById('nextBtn');
+    const playPauseBtn = document.getElementById('playPauseBtn');
+    let loadedCount = 0;
+    const A4_LANDSCAPE_WIDTH = 1123;  // px
+    const A4_LANDSCAPE_HEIGHT = 794;  // px
+    const CONTENT_W = 1280;
+    const CONTENT_H = 720;
+    const SLIDE_SEC = 6; // auto-advance seconds
+    let currentIndex = 1;
+    let playing = false;
+    let timerId = null;
+    const printContainer = document.getElementById('printContainer');
+
+    function updateStatus() {
+      statusEl.textContent = loadedCount >= totalSlides ? 'All slides loaded.' : `Loading slides… (${loadedCount}/${totalSlides})`;
+    }
+
+    function measureAndFit(iframe, wrapper) {
+      try {
+        const doc = iframe.contentDocument || iframe.contentWindow.document;
+        if (!doc) return;
+        const body = doc.body;
+        const html = doc.documentElement;
+        const scrollWidth = Math.max(body.scrollWidth, html.scrollWidth) || 1280;
+        const scrollHeight = Math.max(body.scrollHeight, html.scrollHeight) || 720;
+        // Keep fixed viewport to allow internal scrollbars
+        iframe.style.width = '1280px';
+        iframe.style.height = '720px';
+        iframe.setAttribute('width', '1280');
+        iframe.setAttribute('height', '720');
+        // Compute print scale per slide to fit A4 landscape
+        const scaleX = A4_LANDSCAPE_WIDTH / scrollWidth;
+        const scaleY = A4_LANDSCAPE_HEIGHT / scrollHeight;
+        const scale = Math.min(scaleX, scaleY, 1);
+        iframe.style.setProperty('--print-scale', String(scale));
+        const scaledHeight = Math.round(scrollHeight * scale);
+        if (wrapper) {
+          wrapper.style.setProperty('--scaled-height', scaledHeight + 'px');
+        }
+      } catch (e) {
+        // Ignore cross-origin or access errors (shouldn't occur for local files)
+      }
+    }
+
+    for (let i = 1; i <= totalSlides; i++) {
+      const wrapper = document.createElement('section');
+      wrapper.className = 'slide-wrapper';
+
+      const iframe = document.createElement('iframe');
+      iframe.className = 'slide-frame';
+      iframe.width = '1280';
+      iframe.height = '720';
+      iframe.loading = 'eager';
+      iframe.src = `slide${i}.html`;
+      iframe.title = `Slide ${i}`;
+      iframe.addEventListener('load', function() {
+        loadedCount += 1;
+        // Measure multiple times to account for late-loading fonts/images
+        const attempts = [0, 200, 600, 1200];
+        attempts.forEach((delay) => {
+          setTimeout(() => measureAndFit(iframe, wrapper), delay);
+        });
+        updateStatus();
+      }, { once: true });
+
+      wrapper.appendChild(iframe);
+      slidesContainer.appendChild(wrapper);
+    }
+
+    updateStatus();
+
+    function openOverlay(startIndex) {
+      currentIndex = startIndex || 1;
+      overlay.classList.remove('hidden');
+      overlay.setAttribute('aria-hidden', 'false');
+      loadOverlaySlide(currentIndex);
+      window.addEventListener('resize', fitOverlayScale);
+      document.addEventListener('keydown', onKey);
+    }
+
+    function closeOverlay() {
+      stopAuto();
+      overlay.classList.add('hidden');
+      overlay.setAttribute('aria-hidden', 'true');
+      overlayStage.innerHTML = '';
+      window.removeEventListener('resize', fitOverlayScale);
+      document.removeEventListener('keydown', onKey);
+    }
+
+    function fitOverlayScale() {
+      const frame = overlayStage.querySelector('.overlay-iframe');
+      if (!frame) return;
+      const maxW = window.innerWidth * 0.98;
+      const maxH = window.innerHeight * 0.98;
+      const scale = Math.min(maxW / CONTENT_W, maxH / CONTENT_H);
+      frame.style.setProperty('--overlay-scale', String(scale));
+    }
+
+    function updateIndicator() {
+      overlayIndicator.textContent = `Slide ${currentIndex} / ${totalSlides}`;
+      playPauseBtn.textContent = playing ? 'Pause' : 'Play';
+    }
+
+    function loadOverlaySlide(index) {
+      currentIndex = ((index - 1 + totalSlides) % totalSlides) + 1;
+      overlayStage.innerHTML = '';
+      const iframe = document.createElement('iframe');
+      iframe.className = 'overlay-iframe';
+      iframe.width = String(CONTENT_W);
+      iframe.height = String(CONTENT_H);
+      iframe.src = `slide${currentIndex}.html`;
+      iframe.title = `Slide ${currentIndex}`;
+      iframe.setAttribute('loading', 'eager');
+      iframe.addEventListener('load', () => {
+        updateIndicator();
+        fitOverlayScale();
+      });
+      overlayStage.appendChild(iframe);
+    }
+
+    function nextSlide() { loadOverlaySlide(currentIndex + 1); }
+    function prevSlide() { loadOverlaySlide(currentIndex - 1); }
+
+    function startAuto() {
+      if (playing) return;
+      playing = true;
+      updateIndicator();
+      timerId = setInterval(nextSlide, SLIDE_SEC * 1000);
+    }
+    function stopAuto() {
+      playing = false;
+      updateIndicator();
+      if (timerId) { clearInterval(timerId); timerId = null; }
+    }
+    function toggleAuto() { playing ? stopAuto() : startAuto(); }
+
+    function onKey(e) {
+      if (overlay.classList.contains('hidden')) return;
+      if (e.key === 'ArrowRight') { e.preventDefault(); nextSlide(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); prevSlide(); }
+      else if (e.key === ' ') { e.preventDefault(); toggleAuto(); }
+      else if (e.key === 'Escape') { e.preventDefault(); closeOverlay(); }
+    }
+
+    // Bind controls
+    startShowBtn.addEventListener('click', () => openOverlay(1));
+    closeOverlayBtn.addEventListener('click', closeOverlay);
+    nextBtn.addEventListener('click', nextSlide);
+    prevBtn.addEventListener('click', prevSlide);
+    playPauseBtn.addEventListener('click', toggleAuto);
+
+    // Export to PDF (builds print-only container to avoid clipping)
+    exportBtn.addEventListener('click', async function() {
+      try {
+        exportBtn.disabled = true;
+        const originalStatus = statusEl.textContent;
+        statusEl.textContent = 'Preparing PDF…';
+        // Clear and rebuild print container
+        printContainer.innerHTML = '';
+        const attempts = [0, 200, 600, 1200, 2000];
+        const framePromises = [];
+
+        function remeasure(iframe) {
+          try {
+            const doc = iframe.contentDocument || iframe.contentWindow.document;
+            const body = doc.body; const html = doc.documentElement;
+            const w = Math.max(body.scrollWidth, html.scrollWidth) || CONTENT_W;
+            const h = Math.max(body.scrollHeight, html.scrollHeight) || CONTENT_H;
+            iframe.style.width = w + 'px';
+            iframe.style.height = h + 'px';
+            const scale = Math.min(A4_LANDSCAPE_WIDTH / w, A4_LANDSCAPE_HEIGHT / h);
+            iframe.style.transform = `scale(${scale})`;
+          } catch (_) { /* ignore */ }
+        }
+
+        for (let i = 1; i <= totalSlides; i++) {
+          const wrapper = document.createElement('section');
+          wrapper.className = 'print-slide';
+          const iframe = document.createElement('iframe');
+          iframe.className = 'print-iframe';
+          iframe.width = String(CONTENT_W);
+          iframe.height = String(CONTENT_H);
+          iframe.src = `slide${i}.html`;
+          iframe.title = `Print Slide ${i}`;
+
+          const p = new Promise((resolve) => {
+            iframe.addEventListener('load', function() {
+              // multiple remeasurements to capture fonts/images
+              attempts.forEach((delay, idx) => {
+                setTimeout(() => {
+                  remeasure(iframe);
+                  if (idx === attempts.length - 1) resolve();
+                }, delay);
+              });
+            }, { once: true });
+          });
+          framePromises.push(p);
+
+          wrapper.appendChild(iframe);
+          printContainer.appendChild(wrapper);
+        }
+
+        await Promise.all(framePromises);
+        // Give layout a moment to settle then print
+        await new Promise(r => setTimeout(r, 150));
+        window.print();
+        statusEl.textContent = originalStatus;
+      } finally {
+        exportBtn.disabled = false;
+      }
+    });
+
+    // Also handle browser-initiated prints (Ctrl+P) to prepare sizes
+    window.addEventListener('beforeprint', function() {
+      // If print container is empty, fall back to sizing list view frames
+      if (!printContainer || printContainer.children.length === 0) {
+        const frames = document.querySelectorAll('.slide-frame');
+        frames.forEach(frame => measureAndFit(frame, frame.parentElement));
+      }
+    });
+  })();
+  </script>
+</body>
+</html>
+
+
